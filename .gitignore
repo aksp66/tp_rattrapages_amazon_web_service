@@ -1,0 +1,16 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Fichiers générés
+build/
+.pytest_cache/
+
+# Secrets et divers
+.env
+*.pem
+.DS_Store
+.idea/
+.vscode/

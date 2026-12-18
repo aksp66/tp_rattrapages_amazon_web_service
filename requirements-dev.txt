@@ -1,0 +1,4 @@
+# Dépendances de développement (la Lambda n'a besoin que de boto3,
+# déjà fourni par le runtime Python d'AWS Lambda).
+boto3>=1.34
+cfn-lint>=1.0

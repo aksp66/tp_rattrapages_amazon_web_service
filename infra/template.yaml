@@ -1,0 +1,182 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  API serverless "words" : API Gateway (HTTP API) -> Lambda (Python) -> DynamoDB.
+  Les mots envoyés sur POST /words sont stockés dans une table DynamoDB.
+
+# Ce template référence le code Lambda par un chemin local (Code: ../src).
+# Il doit donc être traité par `aws cloudformation package` avant le déploiement
+# (voir `make deploy`), qui envoie le code sur S3 et réécrit ce chemin.
+
+Parameters:
+  ProjectName:
+    Type: String
+    Default: words-api
+    AllowedPattern: "^[a-z][a-z0-9-]{1,30}$"
+    ConstraintDescription: Minuscules, chiffres et tirets (2 à 31 caractères).
+    Description: Préfixe utilisé pour nommer les ressources.
+  Environment:
+    Type: String
+    Default: dev
+    AllowedValues: [dev, prod]
+    Description: Environnement cible.
+  LogRetentionDays:
+    Type: Number
+    Default: 14
+    AllowedValues: [1, 3, 5, 7, 14, 30, 60, 90]
+    Description: Durée de conservation des logs CloudWatch.
+
+Conditions:
+  IsProd: !Equals [!Ref Environment, prod]
+
+Resources:
+  # ---------------------------------------------------------------------------
+  # Stockage : table DynamoDB (facturation à la demande, aucun capacity planning)
+  # ---------------------------------------------------------------------------
+  WordsTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      TableName: !Sub "${ProjectName}-${Environment}-words"
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: id
+          KeyType: HASH
+      SSESpecification:
+        SSEEnabled: true
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: !If [IsProd, true, false]
+
+  # ---------------------------------------------------------------------------
+  # IAM : rôle d'exécution de la Lambda (moindre privilège)
+  # ---------------------------------------------------------------------------
+  LambdaExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        # Autorise uniquement l'écriture des logs dans CloudWatch.
+        - !Sub "arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
+      Policies:
+        - PolicyName: WordsTableAccess
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - dynamodb:PutItem
+                  - dynamodb:BatchWriteItem
+                  - dynamodb:Scan
+                Resource: !GetAtt WordsTable.Arn
+
+  # ---------------------------------------------------------------------------
+  # Calcul : fonction Lambda
+  # ---------------------------------------------------------------------------
+  WordsFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${ProjectName}-${Environment}-handler"
+      RetentionInDays: !Ref LogRetentionDays
+
+  WordsFunction:
+    Type: AWS::Lambda::Function
+    DependsOn: WordsFunctionLogGroup
+    Properties:
+      FunctionName: !Sub "${ProjectName}-${Environment}-handler"
+      Description: Enregistre et liste les mots dans DynamoDB.
+      Runtime: python3.12
+      Handler: handler.lambda_handler
+      Code: ../src
+      Role: !GetAtt LambdaExecutionRole.Arn
+      Timeout: 10
+      MemorySize: 128
+      Environment:
+        Variables:
+          TABLE_NAME: !Ref WordsTable
+          LOG_LEVEL: !If [IsProd, INFO, DEBUG]
+
+  # ---------------------------------------------------------------------------
+  # Exposition : API Gateway (HTTP API)
+  # ---------------------------------------------------------------------------
+  HttpApi:
+    Type: AWS::ApiGatewayV2::Api
+    Properties:
+      Name: !Sub "${ProjectName}-${Environment}"
+      Description: API HTTP pour enregistrer des mots.
+      ProtocolType: HTTP
+      CorsConfiguration:
+        AllowOrigins: ["*"]
+        AllowMethods: [GET, POST, OPTIONS]
+        AllowHeaders: [content-type]
+        MaxAge: 300
+
+  LambdaIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref HttpApi
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !GetAtt WordsFunction.Arn
+      PayloadFormatVersion: "2.0"
+
+  PostWordsRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref HttpApi
+      RouteKey: "POST /words"
+      Target: !Sub "integrations/${LambdaIntegration}"
+
+  GetWordsRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref HttpApi
+      RouteKey: "GET /words"
+      Target: !Sub "integrations/${LambdaIntegration}"
+
+  ApiAccessLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/apigateway/${ProjectName}-${Environment}"
+      RetentionInDays: !Ref LogRetentionDays
+
+  DefaultStage:
+    Type: AWS::ApiGatewayV2::Stage
+    Properties:
+      ApiId: !Ref HttpApi
+      StageName: $default
+      AutoDeploy: true
+      DefaultRouteSettings:
+        # Protection basique contre les abus (requêtes/seconde).
+        ThrottlingRateLimit: 10
+        ThrottlingBurstLimit: 20
+      AccessLogSettings:
+        DestinationArn: !GetAtt ApiAccessLogGroup.Arn
+        Format: '{"requestId":"$context.requestId","ip":"$context.identity.sourceIp","requestTime":"$context.requestTime","routeKey":"$context.routeKey","status":"$context.status","responseLength":"$context.responseLength","integrationError":"$context.integrationErrorMessage"}'
+
+  # Autorise API Gateway (et uniquement cette API, sur /words) à invoquer la Lambda.
+  ApiInvokeLambdaPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref WordsFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${HttpApi}/*/*/words"
+
+Outputs:
+  ApiUrl:
+    Description: URL de l'endpoint /words (POST pour enregistrer, GET pour lister)
+    Value: !Sub "${HttpApi.ApiEndpoint}/words"
+  TableName:
+    Description: Nom de la table DynamoDB
+    Value: !Ref WordsTable
+  FunctionName:
+    Description: Nom de la fonction Lambda
+    Value: !Ref WordsFunction
