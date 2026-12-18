@@ -1,7 +1,7 @@
 # Makefile — API serverless « words » (API Gateway + Lambda + DynamoDB)
 #
 # Toutes les variables peuvent être surchargées :
-#   make deploy ENVIRONMENT=prod AWS_REGION=eu-west-3 AWS_PROFILE=mon-profil
+#   make deploy ENVIRONMENT=prod AWS_REGION=eu-west-3 AWS_PROFILE=aaksp
 
 SHELL := /bin/bash
 .DEFAULT_GOAL := help
@@ -9,7 +9,7 @@ SHELL := /bin/bash
 PROJECT_NAME ?= words-api
 ENVIRONMENT  ?= dev
 AWS_REGION   ?= eu-west-1
-AWS_PROFILE  ?=
+AWS_PROFILE  ?= aaksp
 
 STACK_NAME    ?= $(PROJECT_NAME)-$(ENVIRONMENT)
 FUNCTION_NAME  = $(PROJECT_NAME)-$(ENVIRONMENT)-handler
@@ -27,8 +27,8 @@ WORD  ?= bonjour
 LIMIT ?= 50
 
 # Paramètres de la pipeline (make bootstrap-ci)
-GITHUB_ORG          ?=
-GITHUB_REPO         ?=
+GITHUB_ORG          ?= aaksp66
+GITHUB_REPO         ?= tp_rattrapages_amazon_wzb_service
 CREATE_OIDC_PROVIDER ?= true
 
 .PHONY: help install lint test bootstrap package deploy outputs post get smoke logs \

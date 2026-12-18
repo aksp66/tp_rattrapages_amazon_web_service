@@ -155,17 +155,7 @@ make bootstrap-ci GITHUB_ORG=<votre-utilisateur-github> GITHUB_REPO=<nom-du-depo
 
 Adaptez `AWS_REGION` en haut du workflow si vous déployez ailleurs que `eu-west-1`. Les permissions du rôle (`infra/github-oidc.yaml`) sont limitées aux ressources préfixées `words-api-`, mais restent larges sur certaines actions ; à resserrer pour un usage réel.
 
-## 5. Publier le dépôt sur GitHub
-
-```bash
-git init -b main
-git add .
-git commit -m "API serverless words : Lambda, API Gateway, DynamoDB"
-git remote add origin git@github.com:<utilisateur>/<depot>.git
-git push -u origin main
-```
-
-## 6. Nettoyage
+## 5. Nettoyage
 
 ```bash
 make destroy          # supprime la stack et la table DynamoDB (données comprises)
